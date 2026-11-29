@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Sorts a pull request by risk and then asks the reviewers.
+ *
+ *     php bin/review <base> <head> [--repo <folder>] [--rules <file>] [--private <file>]
+ *                                   [--only <name>] [--without-risk-report] [--keep <folder>] [--json]
+ *
+ * It ends with 0 when the change may merge without the maintainer: the risk is not red and every reviewer
+ * approves. With 1 when it waits for the maintainer. With 2 when the review could not run: treat that like 1.
+ *
+ * --only asks one reviewer by its name. --without-risk-report keeps the report of the risk script from the
+ * reviewers, to see what they find on their own. --keep names a folder that does not exist yet: the material
+ * and the answers stay there.
+ */
+
+use Runio\Review\Material;
+use Runio\Review\Repository;
+use Runio\Review\Reviewer;
+use Runio\Review\Risk;
+use Runio\Review\Rules;
+use Runio\Review\Unreadable;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+$options = ['--repo' => getcwd(), '--rules' => null, '--private' => null, '--only' => null, '--keep' => null];
+$flags = ['--json' => false, '--without-risk-report' => false];
+$names = [];
+$arguments = array_slice($argv, 1);
+while ($arguments !== []) {
+    $argument = array_shift($arguments);
+    if (array_key_exists($argument, $flags)) {
+        $flags[$argument] = true;
+    } elseif (array_key_exists($argument, $options) && $arguments !== []) {
+        $options[$argument] = array_shift($arguments);
+    } else {
+        $names[] = $argument;
+    }
+}
+if (count($names) !== 2 || str_starts_with($names[0], '-') || str_starts_with($names[1], '-')) {
+    fwrite(STDERR, "usage: php bin/review <base> <head> [--repo <folder>] [--rules <file>] [--private <file>] [--only <name>] [--without-risk-report] [--keep <folder>] [--json]\n");
+    exit(2);
+}
+
+$remove = static function (string $path) use (&$remove): void {
+    if (is_link($path) || is_file($path)) {
+        unlink($path);
+
+        return;
+    }
+    foreach (array_diff(scandir($path) ?: [], ['.', '..']) as $entry) {
+        $remove($path . '/' . $entry);
+    }
+    rmdir($path);
+};
+
+$folder = $options['--keep'] ?? sys_get_temp_dir() . '/review-' . bin2hex(random_bytes(8));
+try {
+    $rules = Rules::forRepository(dirname(__DIR__), $options['--repo'], $options['--rules']);
+    if ($options['--private'] !== null) {
+        $words = is_file($options['--private']) ? file($options['--private'], FILE_IGNORE_NEW_LINES) : false;
+        if ($words === false) {
+            throw new Unreadable('the file of private words cannot be read');
+        }
+        $rules = $rules->withPrivateWords($words);
+    }
+    $repository = new Repository($options['--repo']);
+    $risk = (new Risk($repository, $rules))->assess($names[0], $names[1]);
+
+    $reviewers = $rules->reviewers();
+    if ($options['--only'] !== null) {
+        $reviewers = array_values(array_filter($reviewers, static fn (array $reviewer): bool => $reviewer['name'] === $options['--only']));
+    }
+    if ($reviewers === []) {
+        throw new Unreadable('no reviewer to ask');
+    }
+
+    $material = Material::prepare($repository, $risk->base, $risk->head, $folder . '/material');
+    $verdicts = [];
+    foreach ($reviewers as $reviewer) {
+        $verdicts[] = (new Reviewer())->review($reviewer, $material, $flags['--without-risk-report'] ? null : $risk->text());
+    }
+} catch (Unreadable $unreadable) {
+    fwrite(STDERR, 'review: could not run: ' . $unreadable->getMessage() . "\n");
+    if ($options['--keep'] === null && is_dir($folder)) {
+        $remove($folder);
+    }
+    exit(2);
+}
+
+$against = [];
+if ($risk->class === 'red') {
+    $against[] = 'the risk is red';
+}
+foreach ($verdicts as $verdict) {
+    if ($verdict->verdict !== 'approve') {
+        $against[] = $verdict->name . ' says ' . $verdict->verdict;
+    }
+}
+$result = [
+    'merge' => $against === [],
+    'against' => $against,
+    'risk' => $risk->toArray(),
+    'verdicts' => array_map(static fn ($verdict): array => $verdict->toArray(), $verdicts),
+];
+
+if ($options['--keep'] !== null) {
+    file_put_contents($folder . '/result.json', json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
+} else {
+    $remove($folder);
+}
+
+if ($flags['--json']) {
+    echo json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+} else {
+    echo $risk->text(), "\n";
+    foreach ($verdicts as $verdict) {
+        echo $verdict->text(), "\n";
+    }
+    echo 'merge without the maintainer: ', $against === [] ? 'yes' : 'no (' . implode(', ', $against) . ')', "\n";
+}
+exit($against === [] ? 0 : 1);

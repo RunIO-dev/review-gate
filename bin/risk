@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Sorts a pull request by risk: green, amber or red.
+ *
+ *     php bin/risk <base> <head> [--json] [--repo <folder>] [--rules <file>] [--private <file>]
+ *
+ * Run it in the repository, or name it with --repo. The rules are the defaults of the gate (defaults.php) with
+ * those of the repository on top, from .github/review-rules.php or .json, or from the file that --rules names.
+ *
+ * <base> is the branch that the pull request wants to get into, <head> its last commit. The script reads both
+ * out of git and runs nothing of the pull request. It ends with 0 when it could sort the change, whatever the
+ * class, and with 2 when it could not: treat that like red.
+ *
+ * --private names a file outside of the repository with one regular expression in each line: words that must
+ * not get into a public repository. A new line, the name of a file or the message of a commit that holds one
+ * is red.
+ */
+
+use Runio\Review\Repository;
+use Runio\Review\Risk;
+use Runio\Review\Rules;
+use Runio\Review\Unreadable;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+$options = ['--repo' => getcwd(), '--rules' => null, '--private' => null];
+$names = [];
+$json = false;
+$arguments = array_slice($argv, 1);
+while ($arguments !== []) {
+    $argument = array_shift($arguments);
+    if ($argument === '--json') {
+        $json = true;
+    } elseif (array_key_exists($argument, $options) && $arguments !== []) {
+        $options[$argument] = array_shift($arguments);
+    } else {
+        $names[] = $argument;
+    }
+}
+if (count($names) !== 2 || str_starts_with($names[0], '-') || str_starts_with($names[1], '-')) {
+    fwrite(STDERR, "usage: php bin/risk <base> <head> [--json] [--repo <folder>] [--rules <file>] [--private <file>]\n");
+    exit(2);
+}
+
+try {
+    $rules = Rules::forRepository(dirname(__DIR__), $options['--repo'], $options['--rules']);
+    if ($options['--private'] !== null) {
+        $words = is_file($options['--private']) ? file($options['--private'], FILE_IGNORE_NEW_LINES) : false;
+        if ($words === false) {
+            throw new Unreadable('the file of private words cannot be read');
+        }
+        $rules = $rules->withPrivateWords($words);
+    }
+    $report = (new Risk(new Repository($options['--repo']), $rules))->assess($names[0], $names[1]);
+} catch (Unreadable $unreadable) {
+    fwrite(STDERR, 'risk: could not sort this change: ' . $unreadable->getMessage() . "\n");
+    exit(2);
+}
+
+echo $json
+    ? json_encode($report->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n"
+    : $report->text();

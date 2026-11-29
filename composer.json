@@ -1,0 +1,30 @@
+{
+    "name": "runio/review-gate",
+    "description": "Sorts a pull request by risk with fixed rules and asks two reviewers that can only read. A gate for GitHub.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.3",
+        "nikic/php-parser": "^5.3"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Runio\\Review\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Runio\\Review\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "platform": {
+            "php": "8.3.0"
+        },
+        "sort-packages": true
+    },
+    "homepage": "https://github.com/RunIO-dev/review-gate"
+}
