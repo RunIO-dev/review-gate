@@ -1,0 +1,41 @@
+name: Review
+
+# Copy this file to .github/workflows/review.yml of a repository. It asks the review gate about every pull
+# request from a branch of this repository. See https://github.com/RunIO-dev/review-gate.
+#
+# pull_request_target runs this file and the rules as they are on the default branch, never as the pull
+# request has them: a pull request cannot change what judges it.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    # The gate looks for this name to leave its own run out when it waits for CI.
+    name: Review by risk and by two reviewers
+    # Only branches of this repository: only people with write access can push them. A pull request from a
+    # fork would spend the plan of the maintainer, and gets no review here.
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft && github.event.pull_request.base.ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: RunIO-dev/review-gate@main
+        with:
+          claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          app-id: ${{ vars.REVIEW_APP_ID }}
+          app-private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
+          auto-merge: ${{ vars.AUTO_MERGE }}
