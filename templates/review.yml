@@ -33,7 +33,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: RunIO-dev/review-gate@main
+      # A full commit of the gate, never a branch: a change of the gate reaches this repository only through a
+      # pull request here, which is red like everything below .github.
+      - uses: RunIO-dev/review-gate@COMMIT
         with:
           claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           app-id: ${{ vars.REVIEW_APP_ID }}

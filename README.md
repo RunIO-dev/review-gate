@@ -6,7 +6,7 @@ The gate never tags, never publishes and never deploys.
 
 ## Use it in a repository
 
-1. Copy [`templates/review.yml`](templates/review.yml) to `.github/workflows/review.yml`.
+1. Copy [`templates/review.yml`](templates/review.yml) to `.github/workflows/review.yml`, and put the full hash of a commit of this repository in place of `COMMIT`. Never a branch: the gate gets the secrets of the repository, so a new version of it has to come in through a pull request there, which is red.
 2. In the settings of the repository, under Secrets and variables, Actions:
 
 | Name | Kind | What it is |

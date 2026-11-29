@@ -114,7 +114,10 @@ runs:
         REPO: ${{ github.repository }}
         WORKFLOW: ${{ github.workflow }}
       run: |
-        # Every check of the commit that the reviewers saw, except the run of this workflow itself.
+        # Every check of the commit that the reviewers saw, except the run of this workflow itself. A commit
+        # without any check yet is not green: CI may not have started. Only when none has come after five
+        # minutes does the repository have no CI, and the review alone decides.
+        none=0
         for _ in $(seq 1 120); do
           state=$(gh api "repos/$REPO/commits/$HEAD/check-runs?per_page=100" --jq \
             '[.check_runs[] | select(.app.slug == "github-actions" and (.name | startswith("Review by risk") | not))]
@@ -122,13 +125,19 @@ runs:
                elif any(.status != "completed") then "running"
                elif all(.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then "green"
                else "failed" end')
+          if [ "$state" = none ]; then
+            none=$((none + 1))
+            if [ "$none" -ge 15 ]; then break; fi
+            sleep 20
+            continue
+          fi
           case "$state" in
-            green|none) break ;;
+            green) break ;;
             failed) echo "CI did not pass: nothing is merged."; exit 0 ;;
           esac
           sleep 20
         done
-        if [ "$state" = running ]; then
+        if [ "$state" = running ] || { [ "$state" = none ] && [ "$none" -lt 15 ]; }; then
           echo "CI did not finish in 40 minutes: nothing is merged."
           exit 0
         fi
